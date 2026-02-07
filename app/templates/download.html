@@ -1,0 +1,181 @@
+{% extends "base.html" %}
+
+{% block body_class %}auth-page{% endblock %}
+{% block sidebar %}{% endblock %}
+
+{% block content %}
+<div class="auth-container">
+    <div class="auth-card" style="max-width: 450px;">
+        <div class="brand-logo">
+            <span>SecureShare</span>
+        </div>
+
+        <div id="fileInfo" style="text-align: center;">
+            <div style="font-size: 3rem; margin-bottom: 1rem;">📁</div>
+            <p style="color: var(--text-muted);">Loading file information...</p>
+        </div>
+
+        <div id="passwordSection" style="display:none">
+            <div style="text-align: center; margin-bottom: 1.5rem;">
+                <div style="font-size: 3rem; margin-bottom: 1rem;">🔒</div>
+                <h2 style="margin: 0;">Password Protected</h2>
+                <p style="color: var(--text-muted);">Enter the password to unlock this file</p>
+            </div>
+            <label>Password</label>
+            <input type="password" id="passwordInput" placeholder="Enter password">
+            <button class="btn" onclick="accessFile()" style="width: 100%; justify-content: center;">
+                🔓 Unlock File
+            </button>
+        </div>
+
+        <div id="downloadSection" style="display:none; text-align: center;">
+            <button class="btn" id="downloadBtn"
+                style="width: 100%; justify-content: center; font-size: 1rem; padding: 1rem;">
+                ⬇️ Download Securely
+            </button>
+            <p style="margin-top: 1rem; font-size: 0.85rem; color: var(--text-muted);">
+                🔒 End-to-end encrypted • ✓ Verified signature
+            </p>
+        </div>
+
+        <div id="errorSection" style="display:none; text-align: center;">
+            <div style="font-size: 3rem; margin-bottom: 1rem;">❌</div>
+            <h2 style="margin: 0;" id="errorTitle">Link Unavailable</h2>
+            <p style="color: var(--text-muted);" id="errorMessage"></p>
+        </div>
+    </div>
+</div>
+
+<script>
+    const token = "{{ token }}";
+
+    async function checkFile() {
+        try {
+            const res = await fetch(`/api/v1/links/${token}/access`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({})
+            });
+
+            if (res.status === 401) {
+                const data = await res.json();
+                if (data.detail === 'Password required') {
+                    document.getElementById('fileInfo').style.display = 'none';
+                    document.getElementById('passwordSection').style.display = 'block';
+                } else {
+                    showError('Authentication Error', data.detail);
+                }
+            } else if (res.ok) {
+                const info = await res.json();
+                showDownload(info);
+            } else {
+                const err = await res.json();
+                showError('Link Unavailable', err.detail || 'This link may have expired or been revoked.');
+            }
+        } catch (err) {
+            console.error(err);
+            showError('Connection Error', 'Unable to reach the server.');
+        }
+    }
+
+    async function accessFile() {
+        const password = document.getElementById('passwordInput').value;
+        const res = await fetch(`/api/v1/links/${token}/access`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password })
+        });
+        if (res.ok) {
+            const info = await res.json();
+            document.getElementById('passwordSection').style.display = 'none';
+            showDownload(info, password);
+        } else {
+            alert("Incorrect password");
+        }
+    }
+
+    function showDownload(info, password = null) {
+        const icon = getFileIcon(info.mime_type);
+        const size = formatBytes(info.size_bytes);
+
+        document.getElementById('fileInfo').innerHTML = `
+            <div style="font-size: 3rem; margin-bottom: 1rem;">${icon}</div>
+            <h2 style="margin: 0 0 0.5rem 0;">${info.filename}</h2>
+            <p style="color: var(--text-muted); margin: 0;">${size} • ${info.mime_type || 'Unknown type'}</p>
+        `;
+        document.getElementById('downloadSection').style.display = 'block';
+
+        document.getElementById('downloadBtn').onclick = () => {
+            downloadFile(password);
+        };
+    }
+
+    function showError(title, message) {
+        document.getElementById('fileInfo').style.display = 'none';
+        document.getElementById('errorSection').style.display = 'block';
+        document.getElementById('errorTitle').textContent = title;
+        document.getElementById('errorMessage').textContent = message;
+    }
+
+    function formatBytes(bytes) {
+        if (!bytes) return '0 B';
+        const k = 1024;
+        const sizes = ['B', 'KB', 'MB', 'GB'];
+        const i = Math.floor(Math.log(bytes) / Math.log(k));
+        return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+    }
+
+    function getFileIcon(mimeType) {
+        if (!mimeType) return '📄';
+        if (mimeType.startsWith('image/')) return '🖼️';
+        if (mimeType.startsWith('video/')) return '🎬';
+        if (mimeType.startsWith('audio/')) return '🎵';
+        if (mimeType.includes('pdf')) return '📕';
+        if (mimeType.includes('zip') || mimeType.includes('rar')) return '📦';
+        return '📄';
+    }
+
+    async function downloadFile(password) {
+        try {
+            const res = await fetch(`/api/v1/links/${token}/download`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password: password || null })
+            });
+
+            if (res.ok) {
+                const blob = await res.blob();
+                const url = window.URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                const disp = res.headers.get('Content-Disposition');
+                if (disp && disp.includes('filename')) {
+                    // Handle both filename= and filename*=
+                    const match = disp.match(/filename\*?=['"]?(?:utf-8'')?([^;\n"']+)/i);
+                    a.download = match ? decodeURIComponent(match[1]) : "downloaded_file";
+                } else {
+                    a.download = "downloaded_file";
+                }
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                window.URL.revokeObjectURL(url);
+            } else {
+                let msg = "Download failed";
+                try {
+                    const err = await res.json();
+                    msg = err.detail || JSON.stringify(err);
+                } catch (e) {
+                    msg = `Status ${res.status}`;
+                }
+                alert("Error: " + msg);
+            }
+        } catch (e) {
+            console.error(e);
+            alert("Network Error: " + e.message);
+        }
+    }
+
+    checkFile();
+</script>
+{% endblock %}

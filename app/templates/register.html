@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+
+{% block body_class %}auth-page{% endblock %}
+{% block sidebar %}{% endblock %}
+
+{% block content %}
+<div class="auth-container">
+    <div class="auth-card">
+        <div class="brand-logo">
+            <span>SecureShare</span>
+        </div>
+        <h1>Create account</h1>
+        <p class="subtitle">Start sharing files securely</p>
+
+        <form id="registerForm">
+            <label>Email</label>
+            <input type="email" id="email" placeholder="Enter your email" required>
+
+            <label>Password</label>
+            <input type="password" id="password" placeholder="Create a password" required>
+
+            <label>Account Type</label>
+            <select id="role">
+                <option value="USER">👤 User - Upload & share files</option>
+                <option value="ADMIN">👑 Admin - Full system access</option>
+                <option value="GUEST">👁️ Guest - View only access</option>
+            </select>
+
+            <button type="submit" class="btn" style="width: 100%; justify-content: center;">
+                Create Account
+            </button>
+        </form>
+
+        <p style="text-align: center; margin-top: 1.5rem; color: var(--text-muted);">
+            Already have an account?
+            <a href="/login" style="color: var(--primary); text-decoration: none; font-weight: 500;">Sign in</a>
+        </p>
+    </div>
+</div>
+<script>
+    document.getElementById('registerForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const email = document.getElementById('email').value;
+        const password = document.getElementById('password').value;
+        const role = document.getElementById('role').value;
+
+        try {
+            const res = await fetch('/api/v1/auth/register', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, password, role })
+            });
+
+            const contentType = res.headers.get('content-type');
+            let data;
+
+            if (contentType && contentType.includes('application/json')) {
+                data = await res.json();
+            } else {
+                const text = await res.text();
+                throw new Error(text || 'Server error occurred');
+            }
+
+            if (res.ok) {
+                alert('Account created! Please sign in.');
+                window.location.href = '/login';
+            } else {
+                const msg = data.detail || JSON.stringify(data);
+                alert('Registration failed: ' + msg);
+            }
+        } catch (err) {
+            console.error(err);
+            alert('Error: ' + err.message);
+        }
+    };
+</script>
+{% endblock %}

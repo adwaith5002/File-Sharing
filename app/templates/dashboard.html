@@ -1,0 +1,400 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="page-header">
+    <h1>Dashboard</h1>
+    <p>Manage your files, share links, and security settings</p>
+</div>
+
+<!-- Stats Row -->
+<div
+    style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 2rem;">
+    <div class="card" style="text-align: center;">
+        <div style="font-size: 2rem; font-weight: 700; color: var(--primary);" id="statFiles">-</div>
+        <div style="color: var(--text-muted); font-size: 0.875rem;">Files Uploaded</div>
+    </div>
+    <div class="card" style="text-align: center;">
+        <div style="font-size: 2rem; font-weight: 700; color: #22c55e;" id="statLinks">-</div>
+        <div style="color: var(--text-muted); font-size: 0.875rem;">Active Links</div>
+    </div>
+    <div class="card" style="text-align: center;">
+        <div style="font-size: 2rem; font-weight: 700; color: #f59e0b;" id="statMfa">-</div>
+        <div style="color: var(--text-muted); font-size: 0.875rem;">MFA Status</div>
+    </div>
+</div>
+
+<!-- MFA Section -->
+<div class="card" id="mfaSection">
+    <div class="card-header">
+        <h3 class="card-title">🔐 Multi-Factor Authentication</h3>
+    </div>
+    <div id="mfaStatus" style="color: var(--text-muted);">Checking MFA status...</div>
+    <div id="mfaSetup" style="display: none;">
+        <p style="color: var(--text-muted);">Protect your account with TOTP authentication.</p>
+        <button class="btn" onclick="setupMFA()">Enable MFA</button>
+    </div>
+    <div id="mfaQR" style="display: none; text-align: center; padding: 1rem;">
+        <p style="color: var(--text-muted);">Scan this QR code with your authenticator app:</p>
+        <img id="qrImage"
+            style="max-width: 180px; border-radius: 8px; background: white; padding: 10px; margin: 1rem auto;">
+        <p style="color: var(--text-muted); font-size: 0.85rem;">Or enter manually: <code id="mfaSecret"
+                style="color: var(--primary);"></code></p>
+        <div style="max-width: 300px; margin: 0 auto;">
+            <label>Enter code from app:</label>
+            <input type="text" id="mfaCode" placeholder="000000" maxlength="6"
+                style="text-align: center; font-size: 1.25rem; letter-spacing: 0.3rem;">
+            <button class="btn" onclick="verifyMFA()" style="width: 100%;">Verify & Enable</button>
+        </div>
+    </div>
+    <div id="mfaEnabled" style="display: none;">
+        <span class="badge badge-success">✓ MFA Enabled</span>
+        <p style="color: var(--text-muted); margin-top: 0.5rem;">Your account is protected with two-factor
+            authentication.</p>
+    </div>
+</div>
+
+<!-- My Files -->
+<div class="card">
+    <div class="card-header">
+        <h3 class="card-title">📁 My Files</h3>
+        <a href="/upload" class="btn">⬆️ Upload New</a>
+    </div>
+    <div id="loadingFiles" style="color: var(--text-muted); padding: 1rem;">Loading files...</div>
+    <table style="display: none;" id="filesTableContainer">
+        <thead>
+            <tr>
+                <th>File</th>
+                <th>Size</th>
+                <th>Uploaded</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody id="filesTable"></tbody>
+    </table>
+</div>
+
+<!-- Active Links -->
+<div class="card">
+    <div class="card-header">
+        <h3 class="card-title">🔗 Active Share Links</h3>
+    </div>
+    <div id="loadingLinks" style="color: var(--text-muted); padding: 1rem;">Loading links...</div>
+    <table style="display: none;" id="linksTableContainer">
+        <thead>
+            <tr>
+                <th>Token</th>
+                <th>Expires</th>
+                <th>Clicks</th>
+                <th>Protected</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody id="linksTable"></tbody>
+    </table>
+</div>
+
+<!-- Audit Logs -->
+<div class="card">
+    <div class="card-header">
+        <h3 class="card-title">📋 Audit Logs</h3>
+    </div>
+    <input type="text" id="auditSearch" placeholder="🔍 Filter logs..." style="margin-bottom: 1rem;">
+    <div id="auditTable" style="max-height: 300px; overflow-y: auto;"></div>
+</div>
+
+<script>
+    const token = localStorage.getItem('token');
+    if (!token) window.location.href = '/login';
+
+    // Helper: format bytes
+    function formatBytes(bytes) {
+        if (!bytes) return '0 B';
+        const k = 1024;
+        const sizes = ['B', 'KB', 'MB', 'GB'];
+        const i = Math.floor(Math.log(bytes) / Math.log(k));
+        return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+    }
+
+    // Helper: format date
+    function formatDate(dateStr) {
+        if (!dateStr) return 'N/A';
+        return new Date(dateStr).toLocaleDateString('en-US', {
+            month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+        });
+    }
+
+    // Load Files
+    async function loadFiles() {
+        try {
+            const res = await fetch('/api/v1/files/', {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            const files = await res.json();
+            document.getElementById('loadingFiles').style.display = 'none';
+            document.getElementById('statFiles').textContent = files.length;
+
+            if (files.length === 0) {
+                document.getElementById('loadingFiles').style.display = 'block';
+                document.getElementById('loadingFiles').textContent = 'No files yet. Upload your first file!';
+                return;
+            }
+
+            document.getElementById('filesTableContainer').style.display = 'table';
+            document.getElementById('filesTable').innerHTML = files.map(f => `
+                <tr>
+                    <td>
+                        <div class="file-row">
+                            <div class="file-icon">${getFileIcon(f.mime_type)}</div>
+                            <div class="file-info">
+                                <h4>${f.filename}</h4>
+                                <span>${f.mime_type || 'Unknown type'}</span>
+                            </div>
+                        </div>
+                    </td>
+                    <td>${formatBytes(f.size_bytes)}</td>
+                    <td>${formatDate(f.created_at)}</td>
+                    <td>
+                        <button class="btn btn-sm" onclick="createLink(${f.id})">🔗 Share</button>
+                    </td>
+                </tr>
+            `).join('');
+        } catch (e) {
+            document.getElementById('loadingFiles').textContent = 'Error loading files.';
+        }
+    }
+
+    function getFileIcon(mimeType) {
+        if (!mimeType) return '📄';
+        if (mimeType.startsWith('image/')) return '🖼️';
+        if (mimeType.startsWith('video/')) return '🎬';
+        if (mimeType.startsWith('audio/')) return '🎵';
+        if (mimeType.includes('pdf')) return '📕';
+        if (mimeType.includes('zip') || mimeType.includes('rar')) return '📦';
+        return '📄';
+    }
+
+    // Load Links
+    async function loadLinks() {
+        try {
+            const res = await fetch('/api/v1/links/active', {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            const links = await res.json();
+            document.getElementById('loadingLinks').style.display = 'none';
+            document.getElementById('statLinks').textContent = links.length;
+
+            if (links.length === 0) {
+                document.getElementById('loadingLinks').style.display = 'block';
+                document.getElementById('loadingLinks').textContent = 'No active share links.';
+                return;
+            }
+
+            document.getElementById('linksTableContainer').style.display = 'table';
+            document.getElementById('linksTable').innerHTML = links.map(l => `
+                <tr>
+                    <td style="font-family: monospace; font-size: 0.8rem;">${l.token}</td>
+                    <td>${l.expires_at ? formatDate(l.expires_at) : 'Never'}</td>
+                    <td>${l.max_clicks ? l.max_clicks + ' left' : '∞'}</td>
+                    <td>${l.is_protected ? '<span class="badge badge-warning">🔒 Yes</span>' : 'No'}</td>
+                    <td>
+                        <button class="btn btn-sm" onclick="showQR('${l.token}')" style="background: #6366f1;">📱 QR</button>
+                        <button class="btn btn-sm btn-danger" onclick="revokeLink('${l.token}')">Revoke</button>
+                    </td>
+                </tr>
+            `).join('');
+        } catch (e) {
+            console.error(e);
+        }
+    }
+
+    // Load Audit Logs
+    let allLogs = [];
+    async function loadAudit() {
+        try {
+            const res = await fetch('/api/v1/audit/', {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            allLogs = await res.json();
+            renderLogs(allLogs);
+        } catch (e) {
+            console.error(e);
+        }
+    }
+
+    function renderLogs(logs) {
+        document.getElementById('auditTable').innerHTML = logs.slice(0, 50).map(log => `
+            <div style="padding: 0.75rem; border-bottom: 1px solid var(--border-color); font-size: 0.875rem;">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <span class="badge badge-info">${log.action}</span>
+                    <span style="color: var(--text-muted); font-size: 0.75rem;">${formatDate(log.timestamp)}</span>
+                </div>
+                <div style="margin-top: 0.25rem; color: var(--text-muted);">${log.details || ''}</div>
+            </div>
+        `).join('') || '<p style="padding: 1rem; color: var(--text-muted);">No audit logs yet.</p>';
+    }
+
+    document.getElementById('auditSearch').addEventListener('input', (e) => {
+        const query = e.target.value.toLowerCase();
+        const filtered = allLogs.filter(log =>
+            (log.action && log.action.toLowerCase().includes(query)) ||
+            (log.details && log.details.toLowerCase().includes(query))
+        );
+        renderLogs(filtered);
+    });
+
+    // MFA Functions
+    let currentMfaSecret = null;
+
+    async function checkMfaStatus() {
+        document.getElementById('mfaStatus').style.display = 'none';
+        try {
+            const res = await fetch('/api/v1/mfa/setup', {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            if (res.ok) {
+                document.getElementById('mfaSetup').style.display = 'block';
+                document.getElementById('statMfa').textContent = 'Off';
+            } else {
+                const data = await res.json();
+                if (data.detail === 'MFA already setup') {
+                    document.getElementById('mfaEnabled').style.display = 'block';
+                    document.getElementById('statMfa').textContent = 'On';
+                } else {
+                    document.getElementById('mfaSetup').style.display = 'block';
+                    document.getElementById('statMfa').textContent = 'Off';
+                }
+            }
+        } catch (e) {
+            document.getElementById('mfaSetup').style.display = 'block';
+            document.getElementById('statMfa').textContent = 'Off';
+        }
+    }
+
+    async function setupMFA() {
+        try {
+            const res = await fetch('/api/v1/mfa/setup', {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            const data = await res.json();
+            if (res.ok) {
+                currentMfaSecret = data.secret;
+                document.getElementById('mfaSecret').textContent = data.secret;
+                document.getElementById('qrImage').src = `/api/v1/mfa/qr?uri=${encodeURIComponent(data.provisioning_uri)}`;
+                document.getElementById('mfaSetup').style.display = 'none';
+                document.getElementById('mfaQR').style.display = 'block';
+            } else {
+                alert(data.detail || 'Failed to setup MFA');
+            }
+        } catch (e) {
+            alert('Error setting up MFA: ' + e.message);
+        }
+    }
+
+    async function verifyMFA() {
+        const code = document.getElementById('mfaCode').value;
+        if (!code || code.length !== 6) {
+            alert('Please enter a 6-digit code');
+            return;
+        }
+        try {
+            const res = await fetch('/api/v1/mfa/verify', {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ otp: code, secret: currentMfaSecret })
+            });
+            const data = await res.json();
+            if (res.ok) {
+                alert('MFA enabled successfully!');
+                document.getElementById('mfaQR').style.display = 'none';
+                document.getElementById('mfaEnabled').style.display = 'block';
+                document.getElementById('statMfa').textContent = 'On';
+            } else {
+                alert(data.detail || 'Invalid code');
+            }
+        } catch (e) {
+            alert('Error verifying MFA: ' + e.message);
+        }
+    }
+
+    // Create share link
+    async function createLink(fileId) {
+        try {
+            const res = await fetch('/api/v1/links/', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                    file_id: fileId,
+                    expires_minutes: 60
+                })
+            });
+            const data = await res.json();
+            if (res.ok) {
+                const linkUrl = `${window.location.origin}/download/${data.token}`;
+                prompt('Share this link:', linkUrl);
+                loadLinks();
+            } else {
+                alert(data.detail || 'Failed to create link');
+            }
+        } catch (e) {
+            alert('Error creating link: ' + e.message);
+        }
+    }
+
+    // Show QR Code for share link
+    function showQR(tokenStr) {
+        const qrUrl = `/api/v1/links/${tokenStr}/qr`;
+        const linkUrl = `${window.location.origin}/download/${tokenStr}`;
+
+        const modal = document.createElement('div');
+        modal.id = 'qrModal';
+        modal.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.7);display:flex;align-items:center;justify-content:center;z-index:1000;';
+        modal.innerHTML = `
+            <div style="background:white;padding:2rem;border-radius:16px;text-align:center;max-width:400px;box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);">
+                <h3 style="margin: 0 0 1rem 0;">📱 Scan QR Code</h3>
+                <img src="${qrUrl}" alt="QR Code" style="width:180px;height:180px;border-radius:8px;">
+                <p style="color:var(--text-muted);margin-top:1rem;font-size:0.875rem;">Or copy the link:</p>
+                <input type="text" value="${linkUrl}" readonly style="text-align:center;" onclick="this.select();navigator.clipboard.writeText(this.value);">
+                <div style="display:flex;gap:0.5rem;margin-top:1rem;">
+                    <button class="btn" style="flex:1;" onclick="navigator.clipboard.writeText('${linkUrl}');alert('Copied!');">📋 Copy</button>
+                    <button class="btn btn-secondary" style="flex:1;" onclick="document.getElementById('qrModal').remove();">Close</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+        modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+    }
+
+    // Revoke link
+    async function revokeLink(tokenStr) {
+        if (!confirm("Revoke this link? It will stop working immediately.")) return;
+        try {
+            const res = await fetch(`/api/v1/links/${tokenStr}/revoke`, {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            if (res.ok) {
+                loadLinks();
+            } else {
+                const data = await res.json();
+                alert(data.detail || 'Failed to revoke');
+            }
+        } catch (e) {
+            alert('Error: ' + e.message);
+        }
+    }
+
+    // Initialize
+    loadFiles();
+    loadLinks();
+    loadAudit();
+    checkMfaStatus();
+</script>
+{% endblock %}

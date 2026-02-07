@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+
+{% block body_class %}auth-page{% endblock %}
+{% block sidebar %}{% endblock %}
+
+{% block content %}
+<div class="auth-container">
+    <div class="auth-card">
+        <div class="brand-logo">
+            <span>SecureShare</span>
+        </div>
+        <h1>Welcome back</h1>
+        <p class="subtitle">Sign in to your account</p>
+
+        <form id="loginForm">
+            <label>Email</label>
+            <input type="email" id="email" placeholder="Enter your email" required>
+
+            <label>Password</label>
+            <input type="password" id="password" placeholder="Enter your password" required>
+
+            <div id="mfaField" style="display: none;">
+                <label style="color: var(--warning);">🔐 MFA Code</label>
+                <input type="text" id="otp" placeholder="Enter 6-digit code" maxlength="6"
+                    style="text-align: center; font-size: 1.25rem; letter-spacing: 0.5rem;">
+            </div>
+
+            <button type="submit" class="btn" style="width: 100%; margin-top: 0.5rem; justify-content: center;">
+                Sign In
+            </button>
+        </form>
+
+        <p style="text-align: center; margin-top: 1.5rem; color: var(--text-muted);">
+            Don't have an account?
+            <a href="/register" style="color: var(--primary); text-decoration: none; font-weight: 500;">Create one</a>
+        </p>
+    </div>
+</div>
+<script>
+    let needsMfa = false;
+
+    document.getElementById('loginForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const email = document.getElementById('email').value;
+        const password = document.getElementById('password').value;
+        const otp = document.getElementById('otp').value;
+
+        const formData = new FormData();
+        formData.append('username', email);
+        formData.append('password', password);
+
+        let url = '/api/v1/auth/login';
+        if (otp) {
+            url += `?otp=${encodeURIComponent(otp)}`;
+        }
+
+        try {
+            const res = await fetch(url, {
+                method: 'POST',
+                body: formData
+            });
+
+            const data = await res.json();
+
+            if (res.ok) {
+                localStorage.setItem('token', data.access_token);
+                window.location.href = '/dashboard';
+            } else if (res.status === 401 && data.detail === 'MFA code required') {
+                document.getElementById('mfaField').style.display = 'block';
+                document.getElementById('otp').focus();
+                needsMfa = true;
+                if (!otp) {
+                    alert('Please enter your MFA code from your authenticator app');
+                } else {
+                    alert('Invalid MFA code, please try again');
+                }
+            } else {
+                alert(data.detail || 'Login failed');
+            }
+        } catch (err) {
+            console.error(err);
+            alert('Login error: ' + err.message);
+        }
+    };
+</script>
+{% endblock %}
